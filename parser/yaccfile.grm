@@ -1,0 +1,312 @@
+%{
+#include "lexer.h"
+#include <stdio.h>
+
+void yyerror(const char *s);
+extern char* yytext;
+%}
+
+%code requires {
+#include "types.h"
+}
+
+%code {
+ast_root* root = NULL;
+
+void yyerror (const char *s)
+{
+  printf("Parser error at line %d: %s\n", yylloc.first_line, s);
+}
+}
+
+%union {
+    int64_t int_val;
+    char* str_val;
+    expr_node* expr;
+    stmt_node* stmt;
+    stmt_node_list* stmt_list;
+    arg_decl* arg_list;
+    swift_type type_val;
+    func_call_arg* call_arg_list;
+}
+
+%token <int_val> INTEGER
+%token <str_val> IDENTIFIER
+%token PLUS
+%token MINUS
+%token MUL
+%token DIV
+%token MOD
+%token LT
+%token GT
+%token LE
+%token GE
+%token AND
+%token OR
+%token NOT
+%token EQ
+%token NEQ
+%token VAR
+%token LET
+%token DO
+%token ASSIGN
+%token SEMICOLON
+%token NEWLINE
+%token LPAREN
+%token RPAREN
+%token LBRACE
+%token RBRACE
+%token TRUE
+%token FALSE
+%token IF
+%token ELSE
+%token WHILE
+%token COLON
+%token COMMA
+%token ARROW
+%token FUNC
+%token INTTYPE
+%token BOOLTYPE
+%token RETURN
+
+%type <expr> expression
+%type <stmt> top_level_stmt declaration assign function return_stmt expression_stmt if_stmt while_stmt statement
+%type <stmt_list> program_top statements statements_opt
+%type <arg_list> arguments_opt arguments
+%type <stmt> block
+%type <type_val> swift_type
+%type <arg_list> argument
+%type <stmt> else_clause
+%type <call_arg_list> call_args_opt call_args call_arg
+
+
+%start program
+
+/* Lowest to highest precedence */
+%precedence NO_SEP
+%precedence IDENTIFIER
+%precedence LPAREN
+%precedence NEWLINE
+%left OR
+%left AND
+%left EQ NEQ
+%left LT GT LE GE
+%left PLUS MINUS
+%left MUL DIV MOD
+%precedence NOT
+
+%defines
+%locations
+
+%%
+
+stmt_separator
+    : NEWLINE
+    | SEMICOLON
+    | %empty %prec NO_SEP
+    ;
+
+program
+    : program_top
+        { root = $1; }
+    ;
+
+program_top
+    : program_top top_level_stmt
+        { $$ = make_stmt_list($2, $1); }
+    | top_level_stmt
+        { $$ = make_stmt_list($1, NULL); }
+    ;
+
+top_level_stmt
+    : declaration
+    | assign
+    | function
+    | expression_stmt
+    | if_stmt
+    | while_stmt
+    | DO block { $$ = $2; }
+    | NEWLINE
+        { $$ = NULL; }
+    ;
+
+swift_type
+    : INTTYPE { $$ = SWIFT_TYPE_INT; }
+    | BOOLTYPE { $$ = SWIFT_TYPE_BOOL; }
+    ;
+
+declaration
+    : VAR IDENTIFIER COLON swift_type ASSIGN expression stmt_separator
+        { $$ = make_decl_stmt(false, $2, $4, $6, @$.first_line); }
+    | LET IDENTIFIER COLON swift_type ASSIGN expression stmt_separator
+        { $$ = make_decl_stmt(true, $2, $4, $6, @$.first_line); }
+    | VAR IDENTIFIER COLON swift_type stmt_separator
+        { $$ = make_decl_stmt(false, $2, $4, NULL, @$.first_line); }
+    | VAR IDENTIFIER ASSIGN expression stmt_separator
+        { $$ = make_decl_stmt(false, $2, SWIFT_TYPE_UNKNOWN, $4, @$.first_line); }
+    | LET IDENTIFIER ASSIGN expression stmt_separator
+        { $$ = make_decl_stmt(true, $2, SWIFT_TYPE_UNKNOWN, $4, @$.first_line); }
+    ;
+
+assign
+    : IDENTIFIER ASSIGN expression stmt_separator
+        { $$ = make_assign_stmt($1, $3, @$.first_line); }
+    ;
+
+function
+    : FUNC IDENTIFIER LPAREN arguments_opt RPAREN ARROW swift_type block
+        { $$ = make_func_decl_stmt($2, $4, $7, $8, @$.first_line); }
+    ;
+
+arguments_opt
+    : arguments
+    | %empty
+        { $$ = NULL; }
+    ;
+
+arguments
+    : argument COMMA arguments
+        { $1->next = $3; $$ = $1; }
+    | argument
+        { $$ = $1; }
+    ;
+
+argument
+    : IDENTIFIER COLON swift_type
+        { $$ = make_arg_decl($1, $3, NULL); }
+    ;
+
+call_args_opt
+    : call_args
+    | %empty
+        { $$ = NULL; }
+    ;
+
+call_args
+    : call_arg COMMA call_args
+        { $1->next = $3; $$ = $1; }
+    | call_arg
+        { $$ = $1; }
+    ;
+
+call_arg
+    : IDENTIFIER COLON expression
+        { $$ = make_func_call_arg($1, $3, NULL); }
+    | expression
+        { $$ = make_func_call_arg(NULL, $1, NULL); }
+    ;
+
+block
+    : LBRACE statements_opt RBRACE
+        { $$ = make_block_stmt($2, @$.first_line); }
+    ;
+
+statements_opt
+    : statements
+        { $$ = $1; }
+    | %empty
+        { $$ = NULL; }
+    ;
+
+statements
+    : statement
+        { $$ = make_stmt_list($1, NULL); }
+    | statements statement
+        { $$ = make_stmt_list($2, $1); }
+    ;
+
+statement
+    : return_stmt
+    | assign
+    | expression_stmt
+    | if_stmt
+    | while_stmt
+    | declaration
+    | function
+    | DO block { $$ = $2; }
+    | NEWLINE
+        { $$ = NULL; }
+    ;
+
+return_stmt
+    : RETURN expression stmt_separator
+        { $$ = make_return_stmt($2, @$.first_line); }
+    ;
+
+expression_stmt
+    : expression stmt_separator
+        { $$ = make_expr_stmt($1, @$.first_line); }
+    ;
+
+expression
+    : INTEGER
+        { $$ = make_int_expr($1, @$.first_line); }
+    | IDENTIFIER
+        { $$ = make_var_expr($1, @$.first_line); }
+    | IDENTIFIER LPAREN call_args_opt RPAREN
+        { $$ = make_func_call_expr($1, $3, @$.first_line); }
+    | TRUE
+        { $$ = make_bool_expr(true, @$.first_line); }
+    | FALSE
+        { $$ = make_bool_expr(false, @$.first_line); }
+    | expression PLUS expression
+        { $$ = make_binop_expr(BINOP_ADD, $1, $3, @$.first_line); }
+    | expression MINUS expression
+        { $$ = make_binop_expr(BINOP_SUB, $1, $3, @$.first_line); }
+    | expression MUL expression
+        { $$ = make_binop_expr(BINOP_MUL, $1, $3, @$.first_line); }
+    | expression DIV expression
+        { $$ = make_binop_expr(BINOP_DIV, $1, $3, @$.first_line); }
+    | expression MOD expression
+        { $$ = make_binop_expr(BINOP_MOD, $1, $3, @$.first_line); }
+    | LPAREN expression RPAREN
+        { $$ = $2; }
+    | expression LT expression
+        { $$ = make_binop_expr(BINOP_LT, $1, $3, @$.first_line); }
+    | expression GT expression
+        { $$ = make_binop_expr(BINOP_GT, $1, $3, @$.first_line); }
+    | expression LE expression
+        { $$ = make_binop_expr(BINOP_LE, $1, $3, @$.first_line); }
+    | expression GE expression
+        { $$ = make_binop_expr(BINOP_GE, $1, $3, @$.first_line); }
+    | expression EQ expression
+        { $$ = make_binop_expr(BINOP_EQ, $1, $3, @$.first_line); }
+    | expression NEQ expression
+        { $$ = make_binop_expr(BINOP_NEQ, $1, $3, @$.first_line); }
+    | expression AND expression
+        { $$ = make_binop_expr(BINOP_AND, $1, $3, @$.first_line); }
+    | expression OR expression
+        { $$ = make_binop_expr(BINOP_OR, $1, $3, @$.first_line); }
+    | NOT expression
+        { $$ = make_unop_expr(UNOP_NOT, $2, @$.first_line); }
+    | MINUS expression %prec NOT
+        { $$ = make_unop_expr(UNOP_NEG, $2, @$.first_line); }
+    ;
+
+if_stmt
+    : IF expression block else_clause
+        { $$ = make_if_stmt($2, $3, $4, @$.first_line); }
+    ;
+
+else_clause
+    : ELSE block
+        { $$ = $2; }
+    | ELSE if_stmt
+        { $$ = $2; }
+    | NEWLINE else_clause
+        { $$ = $2; }
+    | %empty %prec NO_SEP
+        { $$ = NULL; }
+    ;
+
+while_stmt
+    : WHILE expression block
+        { $$ = make_while_stmt($2, $3, @$.first_line); }
+    ;
+
+%%
+
+const char *token_name(int token)
+{
+  return yysymbol_name(YYTRANSLATE(token));
+}
