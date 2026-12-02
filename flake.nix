@@ -1,8 +1,8 @@
 {
-  description = "Swift Micro Compiler Dev Shell";
+  description = "Swift Micro Interpreter Dev Shell";
 
   inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/nixos-25.05";
+    nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
   };
 
   outputs = { self, nixpkgs }:
@@ -12,7 +12,7 @@
     in
     {
       devShells.${system}.default = pkgs.mkShell {
-        name = "Swift Micro Compiler";
+        name = "Swift Micro Interpreter";
 
         stdenv = pkgs.swift.stdenv;
 
@@ -23,23 +23,11 @@
           flex
           bison
 
-          distrobox
-
-          # swift
-          # sourcekit-lsp
+          swift
+          sourcekit-lsp
 
           python314
         ];
-
-        shellHook = ''
-          # Check if distrobox is installed
-          if ! command -v distrobox &> /dev/null; then
-            echo "distrobox could not be found, please install it to use the Swift environment."
-            return
-          fi
-          distrobox create -n swift -i swift:latest
-          # distrobox enter swift
-        '';
       };
     };
 }
